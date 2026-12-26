@@ -8,7 +8,7 @@ final class WithParamDoc
      * @param string $a
      * @param string $b
      */
-    public function run($a, $b)
+    public function run($a, $b = '')
     {
         echo $a;
     }

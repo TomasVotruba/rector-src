@@ -4,7 +4,7 @@ namespace Rector\Tests\DeadCode\Rector\ClassMethod\RemoveUnusedPublicMethodParam
 
 final class SomeClass
 {
-    public function run($a, $b)
+    public function run($a, $b = null)
     {
         echo $a;
     }

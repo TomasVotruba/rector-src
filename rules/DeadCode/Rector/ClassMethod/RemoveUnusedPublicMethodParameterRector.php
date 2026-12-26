@@ -32,13 +32,13 @@ final class RemoveUnusedPublicMethodParameterRector extends AbstractRector
     public function getRuleDefinition(): RuleDefinition
     {
         return new RuleDefinition(
-            'Remove unused parameter in public method on final class without extends and interface',
+            'Remove unused parameter with default value in public method on final class without extends and interface',
             [
                 new CodeSample(
                     <<<'CODE_SAMPLE'
 final class SomeClass
 {
-    public function run($a, $b)
+    public function run($a, $b = null)
     {
         echo $a;
     }
@@ -89,7 +89,7 @@ CODE_SAMPLE
                 continue;
             }
 
-            $changedMethod = $this->classMethodParamRemover->processRemoveParams($classMethod);
+            $changedMethod = $this->classMethodParamRemover->processRemoveParams($classMethod, true);
             if (! $changedMethod instanceof ClassMethod) {
                 continue;
             }
