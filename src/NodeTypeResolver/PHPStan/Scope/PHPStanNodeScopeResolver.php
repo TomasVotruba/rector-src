@@ -151,10 +151,12 @@ final readonly class PHPStanNodeScopeResolver
     private function fillScope(array $stmts, MutatingScope $scope): void
     {
         $hasSwitchWithoutDefault = false;
+        $walkedStmtIds = [];
 
         $nodeCallback = function (Node $node, MutatingScope $mutatingScope) use (
             &$nodeCallback,
-            &$hasSwitchWithoutDefault
+            &$hasSwitchWithoutDefault,
+            &$walkedStmtIds
         ): void {
             if ($mutatingScope instanceof NodeCallbackScope) {
                 $mutatingScope = $mutatingScope->toWalkScope();
@@ -187,6 +189,10 @@ final readonly class PHPStanNodeScopeResolver
             // do not return early, as its properties will be checked next
             if (! $node instanceof VirtualNode) {
                 $node->setAttribute(AttributeKey::SCOPE, $mutatingScope);
+            }
+
+            if ($hasSwitchWithoutDefault && ($node instanceof Return_ || $node instanceof Expression)) {
+                $walkedStmtIds[spl_object_id($node)] = true;
             }
 
             // handle unwrapped stmts
@@ -348,8 +354,21 @@ final readonly class PHPStanNodeScopeResolver
 
         $this->nodeScopeResolverProcessNodes($stmts, $scope, $nodeCallback);
 
-        if ($hasSwitchWithoutDefault) {
-            $this->processStmtsAfterExhaustiveSwitch($stmts);
+        if (! $hasSwitchWithoutDefault) {
+            return;
+        }
+
+        // parent stmts come first, so a switch nested in a skipped stmt has its scope once it is reached
+        foreach ($this->resolveImplicitDefaultStmts($stmts) as [$switch, $stmt]) {
+            // an old scope says nothing here, as the stmt can hold new nodes on scope refresh
+            if (isset($walkedStmtIds[spl_object_id($stmt)])) {
+                continue;
+            }
+
+            $switchScope = $switch->getAttribute(AttributeKey::SCOPE);
+            if ($switchScope instanceof MutatingScope) {
+                $this->nodeScopeResolverProcessNodes([$stmt], $switchScope, $nodeCallback);
+            }
         }
     }
 
@@ -360,8 +379,9 @@ final readonly class PHPStanNodeScopeResolver
      * @see \PHPStan\Analyser\StatementsHandler::isImplicitDefaultCase()
      *
      * @param Stmt[] $stmts
+     * @return array<array{Switch_, Stmt}>
      */
-    private function processStmtsAfterExhaustiveSwitch(array $stmts): void
+    private function resolveImplicitDefaultStmts(array $stmts): array
     {
         $stmtLists = [$stmts];
         SimpleCallableNodeTraverser::traverse($stmts, static function (Node $node) use (&$stmtLists): null {
@@ -374,28 +394,21 @@ final readonly class PHPStanNodeScopeResolver
             return null;
         });
 
+        $implicitDefaultStmts = [];
         foreach ($stmtLists as $stmtList) {
-            $switchScope = null;
+            $switch = null;
 
             foreach ($stmtList as $stmt) {
                 if ($stmt instanceof Switch_) {
-                    $switchScope = $stmt->getAttribute(AttributeKey::SCOPE);
-                    continue;
+                    $switch = $stmt;
+                } elseif ($switch instanceof Switch_ && ($stmt instanceof Return_ || $stmt instanceof Expression)) {
+                    $implicitDefaultStmts[] = [$switch, $stmt];
+                    $switch = null;
                 }
-
-                if (! $stmt instanceof Return_ && ! $stmt instanceof Expression) {
-                    continue;
-                }
-
-                if ($switchScope instanceof MutatingScope && ! $stmt->getAttribute(
-                    AttributeKey::SCOPE
-                ) instanceof MutatingScope) {
-                    $this->fillScope([$stmt], $switchScope);
-                }
-
-                $switchScope = null;
             }
         }
+
+        return $implicitDefaultStmts;
     }
 
     private function processYield(Yield_ $yield, MutatingScope $mutatingScope): void
